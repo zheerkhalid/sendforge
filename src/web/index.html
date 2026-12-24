@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark light">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="SendForge">
+<title>SendForge</title>
+<link rel="icon" href="/icon.png">
+<link rel="apple-touch-icon" href="/icon.png">
+<link rel="manifest" href="/app.webmanifest">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header>
+  <img src="/icon.png" alt="" width="34" height="34">
+  <div class="who"><b id="pc">SendForge</b><span id="status" role="status">Connecting…</span></div>
+  <button id="menu" class="quiet" aria-label="Options" hidden>⋯</button>
+</header>
+
+<main id="pair" hidden>
+  <h1>Connect to your PC</h1>
+  <p>Point your camera at the code in the SendForge window, or type the six digits shown under it.</p>
+  <form id="codeform">
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="000 000" aria-label="Six digits">
+    <button class="main">Connect</button>
+  </form>
+  <p id="pairerror" class="bad" role="alert"></p>
+</main>
+
+<main id="waiting" hidden>
+  <div class="spin"></div>
+  <h1>Look at your PC</h1>
+  <p>Press <b>Allow</b> in the SendForge window to let this phone in.</p>
+</main>
+
+<main id="lost" hidden>
+  <div class="spin"></div>
+  <h1>Looking for your PC…</h1>
+  <p>Check that SendForge is open there and that this phone is on the same Wi-Fi. This page goes on by itself.</p>
+</main>
+
+<main id="app" hidden>
+  <section aria-label="Send to the PC">
+    <button id="pick" class="main big">Send photos &amp; files</button>
+    <div class="row">
+      <button id="camera">Camera</button>
+      <button id="write">Text</button>
+      <button id="folder" hidden>Folder</button>
+    </div>
+    <input id="files" type="file" multiple hidden>
+    <input id="shot" type="file" accept="image/*" capture="environment" hidden>
+    <input id="dir" type="file" webkitdirectory hidden>
+    <form id="textform" class="card" hidden>
+      <textarea id="text" rows="4" dir="auto" placeholder="Type or paste text or a link" aria-label="Text for the PC"></textarea>
+      <div class="row"><button type="button" id="textcancel">Cancel</button><button class="main">Send</button></div>
+    </form>
+  </section>
+  <section id="sending" hidden aria-label="On the way to the PC">
+    <div class="head"><h2 id="sendtitle">Sending</h2><button id="clear" class="quiet">Clear</button></div>
+    <div class="bar whole"><i id="allbar"></i></div>
+    <p id="keep" class="hint">Keep this page open until everything is sent.</p>
+    <ul id="queue"></ul>
+  </section>
+  <section aria-label="From the PC">
+    <div class="head"><h2>From your PC</h2><a id="all" class="button" href="/api/zip/all" download hidden>Download all</a></div>
+    <ul id="items"></ul>
+    <p id="none" class="empty">Nothing here yet. Drop files on the SendForge window and they appear here.</p>
+  </section>
+</main>
+
+<dialog id="options">
+  <form method="dialog">
+    <h2>Options</h2>
+    <label for="myname">Name of this phone</label>
+    <input id="myname" maxlength="40" dir="auto">
+    <div class="row"><button value="close">Close</button><button class="main" value="save">Save</button></div>
+    <button class="danger" value="leave">Disconnect this phone</button>
+  </form>
+</dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<script src="/app.js"></script>
+</body>
+</html>

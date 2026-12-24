@@ -1,0 +1,85 @@
+[package]
+name = "sendforge"
+version = "1.0.0"
+edition = "2021"
+description = "SendForge - send files between your phone and your PC over Wi-Fi: scan a QR code, no app and no account"
+authors = ["Zheer Khalid (https://zheer.dev)"]
+homepage = "https://zheer.dev"
+repository = "https://github.com/zheerkhalid/sendforge"
+license = "MIT"
+build = "build.rs"
+
+[lib]
+name = "sendforge"
+path = "src/lib.rs"
+
+[[bin]]
+name = "SendForge"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+eframe = { version = "0.32", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "bmp", "gif", "webp"] }
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+rfd = { version = "0.15", default-features = false }
+winreg = "0.52"
+windows-core = "0.58"
+sha2 = "0.10"
+getrandom = "0.3"
+# Reads the first lines of a request; everything else of the web server is in src/http.rs.
+httparse = "1"
+# QR codes (Project Nayuki).
+qrcodegen = "1.8"
+# Folders are sent to the phone as one ZIP, made while it is sent.
+crc32fast = "1"
+
+[dependencies.windows]
+version = "0.58"
+features = [
+    "Win32_Foundation",
+    "Win32_Globalization",
+    "Win32_Graphics_Gdi",
+    "Win32_Security_ExtensibleAuthenticationProtocol",
+    "Win32_NetworkManagement_IpHelper",
+    "Win32_NetworkManagement_Ndis",
+    "Win32_NetworkManagement_WiFi",
+    "Win32_Networking_NetworkListManager",
+    "Win32_Networking_WinSock",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_Memory",
+    "Win32_System_Power",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_System_Time",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+]
+
+[dev-dependencies]
+# Independent readers for the output tests: a QR scanner and a ZIP reader.
+rqrr = "0.9"
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
+
+[build-dependencies]
+tiny-skia = "0.11"
+embed-resource = "2.5"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 2
