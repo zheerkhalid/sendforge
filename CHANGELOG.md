@@ -4,6 +4,13 @@ All notable changes to SendForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.0.1] - 2026-12-25
+
+### Fixed
+
+- The page on the phone was wider than the screen when a file had a long name. Long names now take two
+  lines, and everything stays on the screen, also on small phones and turned sideways.
+
 ## [1.0.0] - 2026-12-25
 
 First release. **Tested in a browser with phone-sized screens on one PC, not yet with real phones.**

@@ -1,6 +1,6 @@
 [package]
 name = "sendforge"
-version = "1.0.0"
+version = "1.0.1"
 edition = "2021"
 description = "SendForge - send files between your phone and your PC over Wi-Fi: scan a QR code, no app and no account"
 authors = ["Zheer Khalid (https://zheer.dev)"]

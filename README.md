@@ -38,7 +38,7 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 
 ---
 
-> **First release, not yet tested with real phones.** It was tested with a browser in phone size on the same PC, including broken connections. Please [tell us](https://github.com/zheerkhalid/sendforge/issues) how your phone behaves. See [Not tested yet](#-not-tested-yet).
+> **New, and only briefly tried with a real iPhone, not yet with Android.** Most testing was done with a browser in phone size on the same PC, including broken connections. Please [tell us](https://github.com/zheerkhalid/sendforge/issues) how your phone behaves. See [Not tested yet](#-not-tested-yet).
 
 ## 📲 How it works
 
@@ -116,7 +116,7 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 | File | What it is |
 |---|---|
 | `SendForge-Setup.exe` | Installer, for your account only, no administrator needed |
-| `SendForge-1.0.0-portable-x64.zip` | Portable: unpack and start; settings stay next to it |
+| `SendForge-1.0.1-portable-x64.zip` | Portable: unpack and start; settings stay next to it |
 | `SendForge.exe` | Just the program |
 
 It is also in [ForgeDock](https://github.com/zheerkhalid/forgedock), which keeps it up to date. The files are not signed yet, so Windows may say "unknown publisher".
@@ -139,8 +139,8 @@ SendForge.exe --demo                      invented phones and files, no network
 
 ## 🧪 Not tested yet
 
-- Real iPhones and Android phones, and real Wi-Fi between them and the PC
-- The firewall button and the installer on a real PC
+- Real Android phones, and long transfers with a real iPhone (connecting and the list of files work)
+- The firewall button and the installer on many different PCs
 - The *Join my Wi-Fi* code with a real Wi-Fi
 
 What was tested: 64 automatic tests, with a server attacked in many ways, and the page in a browser with phone-sized screens, where a 30 MB film survived a broken connection byte for byte.
