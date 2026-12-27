@@ -620,13 +620,19 @@ impl App {
                     );
                     ui.label(RichText::new(format!("{ip}:{}", self.port())).font(semibold(17.0)));
                     let c = &self.look.code;
-                    if c.len() == 6 {
+                    if c.is_empty() {
+                        ui.label(
+                            RichText::new("Too many wrong digits were typed, so only the code above works. Press New code to get new digits.")
+                                .size(12.5)
+                                .color(p.muted),
+                        );
+                    } else {
                         ui.horizontal(|ui| {
                             // Centred by hand: two texts of different colour.
-                            ui.add_space((ui.available_width() - 172.0).max(0.0) / 2.0);
+                            ui.add_space((ui.available_width() - 92.0).max(0.0) / 2.0);
                             ui.label(RichText::new("and type").size(12.5).color(p.muted));
                             ui.label(
-                                RichText::new(format!("{} {}", &c[..3], &c[3..]))
+                                RichText::new(c)
                                     .font(semibold(21.0))
                                     .color(p.accent),
                             );

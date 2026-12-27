@@ -4,6 +4,28 @@ All notable changes to SendForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.1.0] - 2026-12-27
+
+### Added
+
+- **Progress on the phone for what it saves**: a bar for each file and one for all, with speed and time
+  left. Sending shows speed, time left and percent as well.
+- **The screen stays on during longer transfers**, so that the phone does not lock by itself. If it is
+  locked by hand, the page tries to go on. It can be switched off in the page's options.
+- *Download all* and folders can go on where they stopped, instead of starting again.
+
+### Changed
+
+- **The code to type has three digits** instead of six, and connects as soon as the third is typed, also
+  with Kurdish and Arabic digits. After 15 wrong tries the digits are switched off until *New code* is
+  pressed; the QR code goes on working.
+- A file that waits for a locked phone is kept for six hours instead of half an hour, and transfers go
+  on at once when the phone is unlocked.
+
+### Fixed
+
+- A download that a browser fetches in several pieces at the same time is now marked as saved.
+
 ## [1.0.1] - 2026-12-25
 
 ### Fixed

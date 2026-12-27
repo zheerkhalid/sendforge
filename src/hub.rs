@@ -17,7 +17,7 @@ use std::time::{Duration, Instant};
 /// A phone whose page was not heard for this long is shown as away.
 pub const AWAY: Duration = Duration::from_secs(32);
 /// An interrupted file waits this long for its phone.
-const WAITS: Duration = Duration::from_secs(30 * 60);
+const WAITS: Duration = Duration::from_secs(6 * 60 * 60);
 const MAX_SHARES: usize = 2000;
 const MAX_TEXT: usize = 1024 * 1024;
 /// All texts in the list together; the oldest make room.
@@ -27,6 +27,9 @@ const QUIET: Duration = Duration::from_secs(30);
 const MAX_UPLOADS: usize = 64;
 const MAX_DEVICES: usize = 100;
 const WRONG_CODES: u32 = 5;
+/// After so many new numbers without a right one the digits are switched off:
+/// three digits would be found by a program that goes on trying.
+const ROUNDS: u32 = 3;
 const PAUSE: Duration = Duration::from_secs(30);
 /// Room that is left on the drive.
 const SPARE: u64 = 64 * 1024 * 1024;
@@ -130,6 +133,7 @@ struct Inner {
     key: String,
     code: String,
     wrong: u32,
+    rounds: u32,
     pause: Option<Instant>,
     devices: Vec<Device>,
     shares: Vec<Share>,
@@ -138,8 +142,7 @@ struct Inner {
     /// Complete, and just being moved to their names.
     finishing: std::collections::HashSet<String>,
     sending: HashMap<u64, Sending>,
-    /// How much of a download a phone has, also from more than one try.
-    reached: HashMap<(String, String), u64>,
+    fetches: Vec<Fetch>,
     /// Goes up when the list of received things changes.
     listed: u64,
     next: u64,
@@ -147,12 +150,47 @@ struct Inner {
     open: bool,
 }
 
+/// One connection that carries a download, or a part of it.
 struct Sending {
-    shares: Vec<String>,
-    device: String,
+    fetch: u64,
     start: u64,
     done: u64,
+}
+
+/// What a phone has of one download, also from more than one try.
+struct Fetch {
+    id: u64,
+    device: String,
+    /// What is inside, and from where to where.
+    shares: Vec<(String, u64, u64)>,
     total: u64,
+    /// In order, without overlaps; connections that go on are not in it.
+    parts: Vec<(u64, u64)>,
+    complete: bool,
+}
+
+/// How far a phone is with one offered thing.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Progress {
+    pub share: String,
+    pub done: u64,
+    pub total: u64,
+    pub going: bool,
+    pub complete: bool,
+}
+
+/// Puts pieces in order and joins those that touch.
+fn joined(mut v: Vec<(u64, u64)>) -> Vec<(u64, u64)> {
+    v.retain(|p| p.1 > p.0);
+    v.sort_unstable();
+    let mut out: Vec<(u64, u64)> = Vec::with_capacity(v.len());
+    for p in v {
+        match out.last_mut() {
+            Some(l) if p.0 <= l.1 => l.1 = l.1.max(p.1),
+            _ => out.push(p),
+        }
+    }
+    out
 }
 
 /// A copy for the window.
@@ -181,6 +219,8 @@ pub enum Refused {
     Unknown,
     WrongCode,
     TooManyTries,
+    /// Only the QR code works, until somebody asks for a new code here.
+    DigitsOff,
     Gone,
     /// The file has this many bytes already.
     Offset(u64),
@@ -202,6 +242,7 @@ impl Hub {
                 key: secret::pair_key(),
                 code: secret::code(),
                 wrong: 0,
+                rounds: 0,
                 pause: None,
                 devices: vec![],
                 shares: vec![],
@@ -209,7 +250,7 @@ impl Hub {
                 uploads: HashMap::new(),
                 finishing: Default::default(),
                 sending: HashMap::new(),
-                reached: HashMap::new(),
+                fetches: vec![],
                 listed: 0,
                 next: 0,
                 events: vec![],
@@ -286,6 +327,7 @@ impl Hub {
         g.key = secret::pair_key();
         g.code = secret::code();
         g.wrong = 0;
+        g.rounds = 0;
         self.news(g, false);
     }
 
@@ -330,6 +372,9 @@ impl Hub {
         let by_key = key.is_some_and(|k| secret::same(k, &g.key));
         if !by_key {
             let Some(c) = code else { return Err(Refused::Unknown) };
+            if g.code.is_empty() {
+                return Err(Refused::DigitsOff);
+            }
             if g.pause.is_some_and(|p| p.elapsed() < PAUSE) {
                 return Err(Refused::TooManyTries);
             }
@@ -339,14 +384,17 @@ impl Hub {
                 if g.wrong >= WRONG_CODES {
                     // Guessing starts from zero again, with a new number.
                     g.wrong = 0;
-                    g.code = secret::code();
+                    g.rounds += 1;
                     g.pause = Some(Instant::now());
+                    let off = g.rounds >= ROUNDS;
+                    g.code = if off { String::new() } else { secret::code() };
                     self.news(g, false);
-                    return Err(Refused::TooManyTries);
+                    return Err(if off { Refused::DigitsOff } else { Refused::TooManyTries });
                 }
                 return Err(Refused::WrongCode);
             }
             g.wrong = 0;
+            g.rounds = 0;
         }
         if g.devices.len() >= MAX_DEVICES {
             // The one that was away longest makes room.
@@ -408,6 +456,7 @@ impl Hub {
     pub fn remove_device(&self, id: &str) {
         let mut g = self.lock();
         g.devices.retain(|d| d.id != id);
+        g.fetches.retain(|f| f.device != id);
         let gone: Vec<String> = g
             .uploads
             .iter()
@@ -488,7 +537,7 @@ impl Hub {
                     *n = None;
                     count.push((id.clone(), p.clone()));
                 }
-                g.reached.retain(|k, _| k.1 != id);
+                g.forget_fetches(&id);
                 continue;
             }
             if g.shares.len() >= MAX_SHARES {
@@ -555,7 +604,10 @@ impl Hub {
     pub fn unshare(&self, id: Option<&str>) {
         let mut g = self.lock();
         g.shares.retain(|s| id.is_some_and(|i| s.id != i));
-        g.reached.retain(|k, _| id.is_some_and(|i| k.1 != i));
+        match id {
+            Some(i) => g.forget_fetches(i),
+            None => g.fetches.clear(),
+        }
         self.news(g, true);
     }
 
@@ -595,23 +647,102 @@ impl Hub {
         g.open && Self::allowed(&g, device).is_ok() && g.shares.iter().any(|s| s.id == share)
     }
 
-    /// A download of these things begins, `done` bytes after their start.
-    pub fn send_begin(self: &Arc<Self>, device: &str, shares: Vec<String>, done: u64, total: u64) -> SendGuard {
+    /// How far this phone is with everything it saved or is saving.
+    pub fn progress(&self, device: &str) -> Vec<Progress> {
+        let g = self.lock();
+        let mut all: HashMap<&str, Progress> = HashMap::new();
+        // The newest last, so that it counts when a thing was fetched twice.
+        for f in g.fetches.iter().filter(|f| f.device == device) {
+            let mut parts = f.parts.clone();
+            let mut going = false;
+            for s in g.sending.values().filter(|s| s.fetch == f.id) {
+                parts.push((s.start, s.done));
+                going = true;
+            }
+            let parts = joined(parts);
+            for (id, a, b) in &f.shares {
+                let done = parts.iter().map(|p| p.1.min(*b).saturating_sub(p.0.max(*a))).sum();
+                let p = Progress {
+                    share: id.clone(),
+                    done,
+                    total: b - a,
+                    going,
+                    complete: f.complete,
+                };
+                if going || all.get(id.as_str()).is_none_or(|o| !o.going) {
+                    all.insert(id, p);
+                }
+            }
+        }
+        all.into_values().collect()
+    }
+
+    /// A download begins, `done` bytes after its start: these things, each
+    /// with the bytes from where to where it lies.
+    pub fn send_begin(
+        self: &Arc<Self>,
+        device: &str,
+        shares: Vec<(String, u64, u64)>,
+        done: u64,
+        total: u64,
+    ) -> SendGuard {
         let mut g = self.lock();
         g.next += 1;
         let n = g.next;
+        let old = g
+            .fetches
+            .iter()
+            .position(|f| f.device == device && f.total == total && f.shares == shares);
+        let fetch = match old {
+            Some(i) => {
+                let mut f = g.fetches.remove(i);
+                if done == 0 {
+                    // From the beginning: the phone kept nothing.
+                    f.parts.clear();
+                    f.complete = false;
+                }
+                f
+            }
+            None => {
+                // What this phone did with the same things before is history.
+                let busy: Vec<u64> = g.sending.values().map(|s| s.fetch).collect();
+                let new: std::collections::HashSet<&str> = shares.iter().map(|x| x.0.as_str()).collect();
+                g.fetches.retain_mut(|f| {
+                    if f.device != device || busy.contains(&f.id) {
+                        return true;
+                    }
+                    let n = f.shares.len();
+                    f.shares.retain(|x| !new.contains(x.0.as_str()));
+                    // Half a ZIP is only of use whole.
+                    !f.shares.is_empty() && (f.complete || f.shares.len() == n)
+                });
+                Fetch {
+                    id: n,
+                    device: device.into(),
+                    shares,
+                    total,
+                    parts: vec![],
+                    complete: false,
+                }
+            }
+        };
+        let id = fetch.id;
+        // Withdrawn in this very moment: then `sent` finds nothing and stops.
+        let offered: std::collections::HashSet<&str> = g.shares.iter().map(|s| s.id.as_str()).collect();
+        if fetch.shares.iter().all(|s| offered.contains(s.0.as_str())) {
+            g.fetches.push(fetch);
+        }
         g.sending.insert(
             n,
             Sending {
-                shares,
-                device: device.into(),
+                fetch: id,
                 start: done,
                 done,
-                total,
             },
         );
         g.show_sending();
-        self.news(g, false);
+        // Its page begins to ask how far it is.
+        self.news(g, true);
         SendGuard {
             hub: self.clone(),
             n,
@@ -1076,10 +1207,29 @@ impl Inner {
     }
 
     fn show_sending(&mut self) {
-        for s in &mut self.shares {
-            let all: Vec<&Sending> = self.sending.values().filter(|x| x.shares.contains(&s.id)).collect();
-            s.going = (!all.is_empty()).then(|| all.iter().fold((0, 0), |a, x| (a.0 + x.done, a.1 + x.total)));
+        let mut all: HashMap<&str, (u64, u64)> = HashMap::new();
+        for s in self.sending.values() {
+            let Some(f) = self.fetches.iter().find(|f| f.id == s.fetch) else {
+                continue;
+            };
+            for (id, a, b) in &f.shares {
+                let x = all.entry(id).or_default();
+                x.0 += s.done.clamp(*a, *b) - a;
+                x.1 += b - a;
+            }
         }
+        for s in &mut self.shares {
+            s.going = all.get(s.id.as_str()).copied();
+        }
+    }
+
+    /// Something is no longer offered, or is a different thing now.
+    fn forget_fetches(&mut self, share: &str) {
+        for f in self.fetches.iter_mut().filter(|f| f.complete) {
+            f.shares.retain(|s| s.0 != share);
+        }
+        self.fetches
+            .retain(|f| !f.shares.is_empty() && f.shares.iter().all(|s| s.0 != share));
     }
 }
 
@@ -1190,12 +1340,17 @@ impl SendGuard {
             return false;
         };
         s.done += std::mem::take(&mut self.held);
-        let (id, shares) = (s.device.clone(), s.shares.clone());
+        let fetch = s.fetch;
+        // Gone with the phone, or with what it fetched.
+        let Some(f) = g.fetches.iter().find(|f| f.id == fetch) else {
+            return false;
+        };
+        let id = f.device.clone();
         // A phone that is busy with a download is not away.
         if let Some(d) = g.devices.iter_mut().find(|d| d.id == id) {
             d.seen = Some(d.seen.map_or(Instant::now(), |s| s.max(Instant::now())));
         }
-        let go = Hub::allowed(&g, &id).is_ok() && shares.iter().all(|i| g.shares.iter().any(|s| s.id == *i));
+        let go = Hub::allowed(&g, &id).is_ok();
         g.show_sending();
         self.hub.news(g, false);
         go
@@ -1205,21 +1360,19 @@ impl SendGuard {
 impl Drop for SendGuard {
     fn drop(&mut self) {
         let mut g = self.hub.lock();
-        if let Some(s) = g.sending.remove(&self.n) {
+        let ended = g.sending.remove(&self.n);
+        let found = ended.and_then(|s| Some((g.fetches.iter().position(|f| f.id == s.fetch)?, s)));
+        if let Some((i, s)) = found {
+            let f = &mut g.fetches[i];
+            f.parts.push((s.start, s.done + self.held));
+            f.parts = joined(std::mem::take(&mut f.parts));
             // A phone has a file when it got all of it, maybe in several tries.
-            let key = (s.device.clone(), s.shares.join(","));
-            let end = s.done + self.held;
-            let had = g.reached.get(&key).copied().unwrap_or(0);
-            let has = if s.start <= had { had.max(end) } else { had };
-            let name = g.devices.iter().find(|d| d.id == s.device).map(|d| d.name.clone());
-            if has < s.total {
-                if name.is_some() {
-                    g.reached.insert(key, has);
-                }
-            } else {
-                g.reached.remove(&key);
-                if let Some(name) = name {
-                    for x in g.shares.iter_mut().filter(|x| s.shares.contains(&x.id)) {
+            if f.total == 0 || f.parts == [(0, f.total)] {
+                f.complete = true;
+                let ids: std::collections::HashSet<String> = f.shares.iter().map(|x| x.0.clone()).collect();
+                let device = f.device.clone();
+                if let Some(name) = g.devices.iter().find(|d| d.id == device).map(|d| d.name.clone()) {
+                    for x in g.shares.iter_mut().filter(|x| ids.contains(&x.id)) {
                         if !x.taken.contains(&name) {
                             x.taken.push(name.clone());
                         }
@@ -1228,7 +1381,7 @@ impl Drop for SendGuard {
             }
         }
         g.show_sending();
-        self.hub.news(g, false);
+        self.hub.news(g, true);
     }
 }
 
@@ -1264,10 +1417,10 @@ mod tests {
         assert_eq!(h.pair(Some(""), None, "x", ""), Err(Refused::Unknown));
         assert!(h.who("", "").is_none() && h.who("abc", "").is_none());
         let code = h.lock().code.clone();
-        let spaced = format!("{} {}", &code[..3], &code[3..]);
+        let spaced = format!(" {} {}", &code[..1], &code[1..]);
         let s = h.pair(None, Some(&spaced), "My\n phone", "1").unwrap();
         assert_eq!(h.who(&s, "1").unwrap().name, "My phone");
-        let wrong = if code == "000000" { "000001" } else { "000000" };
+        let wrong = if code == "000" { "001" } else { "000" };
         for _ in 0..4 {
             assert_eq!(h.pair(None, Some(wrong), "x", ""), Err(Refused::WrongCode));
         }
@@ -1279,6 +1432,84 @@ mod tests {
         let key = h.lock().key.clone();
         h.new_key();
         assert_eq!(h.pair(Some(&key), None, "x", ""), Err(Refused::Unknown));
+    }
+
+    #[test]
+    fn the_digits_cannot_be_tried_for_ever() {
+        let d = TempDir::new("rounds");
+        let h = hub(&d, false);
+        let mut tries = 0;
+        loop {
+            // The pause between two rounds, without waiting for it.
+            h.lock().pause = None;
+            let code = h.lock().code.clone();
+            let wrong = if code == "000" { "001" } else { "000" };
+            tries += 1;
+            assert!(tries < 100);
+            if h.pair(None, Some(wrong), "x", "") == Err(Refused::DigitsOff) {
+                break;
+            }
+        }
+        assert_eq!(tries, 15);
+        h.lock().pause = None;
+        // No number is right any more, also not an empty one.
+        for c in ["", "000", "x"] {
+            assert_eq!(h.pair(None, Some(c), "x", ""), Err(Refused::DigitsOff));
+        }
+        let key = h.lock().key.clone();
+        assert!(h.pair(Some(&key), None, "x", "").is_ok());
+        h.new_key();
+        let code = h.lock().code.clone();
+        assert!(h.pair(None, Some(&code), "x", "").is_ok());
+    }
+
+    #[test]
+    fn progress_of_several_connections_and_files() {
+        let d = TempDir::new("progress");
+        let h = hub(&d, false);
+        let (p, other) = (phone(&h, "A"), phone(&h, "B"));
+        for n in ["a", "b"] {
+            std::fs::write(d.0.join(n), n).unwrap();
+        }
+        h.share(vec![d.0.join("a"), d.0.join("b")]);
+        let ids: Vec<String> = h.shares(&p).unwrap().iter().map(|s| s.id.clone()).collect();
+        let at = |i: usize| {
+            let v = h.progress(&p);
+            let x = v.iter().find(|x| x.share == ids[i]).cloned();
+            x.map(|x| (x.done, x.total, x.going, x.complete))
+        };
+        let one = || vec![(ids[0].clone(), 0, 100)];
+        assert_eq!(at(0), None);
+        // Some browsers fetch the end while the start still comes.
+        let mut first = h.send_begin(&p, one(), 0, 100);
+        let mut last = h.send_begin(&p, one(), 60, 100);
+        first.held = 30;
+        last.held = 40;
+        drop(last);
+        assert_eq!(at(0), Some((40, 100, true, false)));
+        drop(first);
+        assert_eq!(at(0), Some((70, 100, false, false)));
+        assert!(h.shares(&p).unwrap()[0].taken.is_empty());
+        let mut rest = h.send_begin(&p, one(), 30, 100);
+        rest.held = 30;
+        drop(rest);
+        assert_eq!(at(0), Some((100, 100, false, true)));
+        assert_eq!(h.shares(&p).unwrap()[0].taken, ["A"]);
+        // Both in one ZIP: the first is through, the second at its half.
+        let mut zip = h.send_begin(&p, vec![(ids[0].clone(), 0, 50), (ids[1].clone(), 50, 90)], 0, 100);
+        zip.told -= Duration::from_secs(1);
+        assert!(zip.sent(70));
+        assert_eq!(
+            (at(0), at(1)),
+            (Some((50, 50, true, false)), Some((20, 40, true, false)))
+        );
+        assert_eq!(h.shares(&p).unwrap()[1].going, Some((20, 40)));
+        drop(zip);
+        // Half a ZIP is of no use, so nothing in it counts as saved.
+        assert_eq!(at(0), Some((50, 50, false, false)));
+        assert!(h.shares(&p).unwrap()[1].taken.is_empty() && h.progress(&other).is_empty());
+        h.unshare(Some(&ids[1]));
+        assert!(h.progress(&p).is_empty());
     }
 
     #[test]
@@ -1485,7 +1716,7 @@ mod tests {
         assert!(h.wait(v, Duration::from_secs(9)) > v);
         let id = h.shares(&p).unwrap()[0].id.clone();
         let get = |from, n| {
-            let mut g = h.send_begin(&p, vec![id.clone()], from, 3);
+            let mut g = h.send_begin(&p, vec![(id.clone(), 0, 3)], from, 3);
             assert_eq!(h.shares(&p).unwrap()[0].going, Some((from, 3)));
             assert!(g.sent(n));
             drop(g);

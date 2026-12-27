@@ -43,6 +43,9 @@ li.text{align-items:flex-start;flex-wrap:wrap}
 li.text .acts{display:flex;gap:8px;width:100%}li.text .acts>*{flex:1}
 .bar{height:6px;border-radius:3px;background:var(--line);overflow:hidden;margin-top:6px}
 .bar i{display:block;height:100%;width:0;background:var(--main);transition:width .2s}
+#film{position:fixed;left:0;bottom:0;width:2px;height:2px;pointer-events:none}
+dialog .check{display:flex;gap:10px;align-items:center;min-height:48px;color:var(--text)}
+.check input{flex:none;width:22px;height:22px;accent-color:var(--main)}
 .whole{height:10px;border-radius:5px;margin:0 0 6px}
 .good{color:var(--ok)}.bad{color:var(--bad)}
 .hint,.empty{color:var(--soft);font-size:14px}

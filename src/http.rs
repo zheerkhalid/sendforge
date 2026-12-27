@@ -181,6 +181,8 @@ pub fn reason(status: u16) -> &'static str {
     }
 }
 
+pub const PATIENCE: Duration = Duration::from_secs(60);
+
 /// One connection of a browser.
 pub struct Conn {
     s: TcpStream,
@@ -195,13 +197,18 @@ pub struct Conn {
 impl Conn {
     pub fn new(s: TcpStream) -> io::Result<Conn> {
         s.set_nodelay(true)?;
-        s.set_write_timeout(Some(Duration::from_secs(60)))?;
+        s.set_write_timeout(Some(PATIENCE))?;
         Ok(Conn {
             s,
             buf: Vec::new(),
             left: 0,
             head_only: false,
         })
+    }
+
+    /// How long the other side may take nothing before the connection ends.
+    pub fn patience(&mut self, t: Duration) {
+        let _ = self.s.set_write_timeout(Some(t));
     }
 
     pub fn request(&mut self) -> Result<Request, Bad> {

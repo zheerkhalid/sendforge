@@ -2,7 +2,7 @@
 // The page a phone opens. It has no address outside this PC in it.
 const $ = id => document.getElementById(id);
 const PART = 8 * 1024 * 1024;
-let version = null, wake = null, tried = false;
+let version = null, wake = null;
 
 function show(view) {
   for (const v of ["pair", "waiting", "lost", "app"]) $(v).hidden = v !== view;
@@ -30,6 +30,26 @@ function size(n) {
 }
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
+// The same, but over at once when the phone is unlocked.
+const naps = new Set();
+const nap = ms => new Promise(r => { naps.add(r); setTimeout(() => { naps.delete(r); r(); }, ms); });
+
+const percent = (done, all) => (all ? Math.min(1, done / all) * 100 : 0).toFixed(1) + "%";
+
+// Speed and time left, from the last few seconds.
+function pace() {
+  let seen = [];
+  return (done, all) => {
+    const now = Date.now();
+    if (seen.length && done < seen[seen.length - 1][1]) seen = [];
+    if (!seen.length || now - seen[seen.length - 1][0] >= 300) seen.push([now, done]);
+    while (seen.length > 2 && now - seen[0][0] > 6000) seen.shift();
+    const t = (now - seen[0][0]) / 1000, speed = t > 1 ? (done - seen[0][1]) / t : 0;
+    if (speed < 1) return "";
+    const s = (all - done) / speed;
+    return ", " + size(speed) + "/s, " + (s < 60 ? Math.max(1, Math.ceil(s)) + " s" : s < 3600 ? Math.ceil(s / 60) + " min" : (s / 3600).toFixed(1) + " h") + " left";
+  };
+}
 
 // Every answer is JSON; a lost connection gives status 0.
 async function call(path, body, opt = {}) {
@@ -65,7 +85,13 @@ function phoneName() {
   return "Phone";
 }
 
+let asking = false;
 async function pair(what) {
+  if (asking) return false;
+  asking = true;
+  try { return await pairOnce(what); } finally { asking = false; }
+}
+async function pairOnce(what) {
   const r = await call("pair", { ...what, name: phoneName() });
   const say = {
     0: "The PC did not answer. Is SendForge still open there?",
@@ -73,13 +99,22 @@ async function pair(what) {
     403: "These digits are not right. Look at the PC again.",
     429: "Too many wrong tries. The PC shows new digits; wait half a minute.",
   };
-  $("pairerror").textContent = r.status === 200 ? "" : say[r.status] || "That did not work. Please try again.";
+  $("pairerror").textContent = r.status === 200 ? "" : r.data.error === "off"
+    ? "Too many wrong tries. Scan the code, or press New code on the PC and type the new digits." : say[r.status] || "That did not work. Please try again.";
   return r.status === 200;
 }
 
 $("codeform").addEventListener("submit", async e => {
   e.preventDefault();
-  if (await pair({ code: $("code").value })) { $("code").value = ""; start(); }
+  const ok = await pair({ code: $("code").value });
+  $("code").value = "";
+  if (ok) start(); else $("code").focus();
+});
+// The third digit is enough; keyboards may give Arabic or Kurdish digits.
+$("code").addEventListener("input", () => {
+  const d = $("code").value.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, c => c.charCodeAt(0) & 15).replace(/\D/g, "").slice(0, 3);
+  $("code").value = d;
+  if (d.length === 3 && !asking) $("codeform").requestSubmit();
 });
 
 // The key from the QR code; it is taken out of the address bar and history.
@@ -103,11 +138,11 @@ async function start() {
     if (r.status !== 200) {
       if (++failures > 1) {
         // Files that go on by themselves stay in view.
-        if (busy() && !$("app").hidden) { $("status").className = ""; $("status").textContent = "No connection. Trying again…"; }
+        if (moving() && !$("app").hidden) { $("status").className = ""; $("status").textContent = "No connection. Trying again…"; }
         else show("lost");
       }
       version = null;
-      await sleep(Math.min(5000, 700 * failures));
+      await nap(Math.min(5000, 700 * failures));
       continue;
     }
     failures = 0;
@@ -116,7 +151,13 @@ async function start() {
   }
 }
 // Phones stop pages in the background; look again as soon as it is back.
-document.addEventListener("visibilitychange", () => { if (!document.hidden && $("pair").hidden) start(); });
+document.addEventListener("visibilitychange", () => {
+  stayOn();
+  if (document.hidden) return;
+  for (const r of naps) r();
+  naps.clear();
+  if ($("pair").hidden) start();
+});
 
 // ---- From the PC -------------------------------------------------------------
 
@@ -198,11 +239,79 @@ function item(x) {
   const about = x.type === "folder"
     ? (x.files === null || x.files === undefined ? "Counting…" : x.files + (x.files === 1 ? " file, " : " files, ") + size(x.size) + ", as ZIP")
     : size(x.size);
-  info.append(n, el("div", "sub", about));
+  const sub = el("div", "sub", about), bar = el("div", "bar"), fill = el("i");
+  bar.append(fill);
+  bar.hidden = true;
+  info.append(n, sub, bar);
   const d = link("Save", url, x.type === "folder" ? x.name + ".zip" : x.name);
   d.setAttribute("aria-label", "Save " + x.name);
   li.append(pic, info, d);
+  rows.set(x.id, { sub, bar, fill, about, size: x.size, button: d });
   return li;
+}
+
+// ---- What this phone saves. The browser does it by itself, so the PC is
+// asked how far it is.
+
+const rows = new Map();
+let down = new Map(), batch = new Set(), first = true, asks = false, savePace = pace();
+const saving = () => [...down.values()].some(d => d.state === "going");
+const moving = () => busy() || saving();
+
+function setDown(list) {
+  const old = down;
+  down = new Map(list.map(d => [d.id, d]));
+  const rest = [...batch].some(id => old.get(id) && old.get(id).state !== "done");
+  const fresh = list.filter(d => {
+    const o = old.get(d.id);
+    return d.state === "going" ? !o || o.state !== "going" : d.state === "done" && !first && (!o || o.state !== "done");
+  }).map(d => d.id);
+  // Something new after all was done: the counting starts again.
+  if (!rest && fresh.length) { batch.clear(); savePace = pace(); }
+  for (const id of fresh) batch.add(id);
+  first = false;
+  drawDown();
+  stayOn();
+  if (saving()) askDown();
+}
+
+function drawDown() {
+  for (const [id, r] of rows) {
+    const d = down.get(id);
+    const share = d ? (d.total ? d.done / d.total : 1) : 0;
+    r.bar.hidden = !d || d.state === "done";
+    r.fill.style.width = (share * 100).toFixed(1) + "%";
+    r.sub.className = "sub" + (d && d.state === "done" ? " good" : "");
+    r.sub.textContent = !d ? r.about : d.state === "done" ? "Saved, " + r.about
+      : d.state === "going" ? (share > 0 || !d.total ? size(Math.round(share * r.size)) + " of " + size(r.size) + ", " + Math.floor(share * 100) + "%" : "Waiting, " + r.about)
+        : "Stopped at " + Math.floor(share * 100) + "%. Tap Save again, or go on in your browser's downloads.";
+  }
+  const all = [...batch].map(id => down.get(id)).filter(Boolean);
+  $("saving").hidden = !all.length;
+  if (!all.length) return;
+  const done = all.reduce((a, d) => a + d.done, 0), total = all.reduce((a, d) => a + d.total, 0);
+  const ready = all.filter(d => d.state === "done").length, going = all.some(d => d.state === "going");
+  // In a ZIP a file is through before the whole ZIP is.
+  const through = all.filter(d => d.state === "done" || d.done >= d.total).length;
+  $("savebar").style.width = ready === all.length ? "100%" : percent(done, total);
+  $("savetitle").textContent = going ? "Saving " + Math.min(all.length, through + 1) + " of " + all.length
+    : ready === all.length ? (all.length === 1 ? "Saved" : "All " + all.length + " saved") : "Saving has stopped";
+  $("savesub").textContent = size(done) + " of " + size(total) + (going ? savePace(done, total) : "");
+  $("saveclear").hidden = going;
+}
+
+$("saveclear").onclick = () => { batch.clear(); drawDown(); };
+
+async function askDown() {
+  if (asks) return;
+  asks = true;
+  while (saving() && !$("app").hidden) {
+    await nap(document.hidden ? 3000 : 600);
+    const r = await call("progress", undefined, { timeout: 8000 });
+    if (r.status === 200) setDown(r.data.down);
+    else if (r.status === 401) break;
+  }
+  asks = false;
 }
 
 let shown = "";
@@ -213,12 +322,14 @@ function render(s) {
   show("app");
   if (!$("options").open) $("myname").value = s.name;
   const now = JSON.stringify(s.items);
-  if (now === shown) return;
+  if (now === shown) return setDown(s.down);
   shown = now;
+  rows.clear();
   // Newest first: that is what one is looking for.
   $("items").replaceChildren(...s.items.slice().reverse().map(item));
   $("none").hidden = s.items.length > 0;
   $("all").hidden = s.items.filter(i => i.type !== "text").length < 2;
+  setDown(s.down);
 }
 
 // ---- To the PC -----------------------------------------------------------------
@@ -244,6 +355,7 @@ function add(files) {
     q.button.setAttribute("aria-label", "Cancel " + f.name);
     q.button.onclick = () => act(q);
     q.li.append(info, q.button);
+    if (!busy()) sendPace = pace();
     queue.push(q);
     $("queue").append(q.li);
     draw(q);
@@ -268,7 +380,7 @@ function draw(q) {
   q.sub.className = "sub" + (q.state === "done" ? " good" : q.state === "failed" ? " bad" : "");
   q.sub.textContent = {
     wait: size(q.file.size) + ", waiting",
-    send: size(q.sent) + " of " + size(q.file.size),
+    send: size(q.sent) + " of " + size(q.file.size) + ", " + Math.floor(p * 100) + "%",
     pause: "Connection lost. Trying again…",
     done: "Sent, " + size(q.file.size),
     failed: q.why,
@@ -289,14 +401,53 @@ function total() {
     : bad ? bad + (bad === 1 ? " file was" : " files were") + " not sent" : queue.length === 1 ? "Sent" : "All " + queue.length + " sent";
   $("keep").hidden = !left;
   $("clear").hidden = !!left;
-  if (left) stayOn(); else if (wake) { wake.release().catch(() => { }); wake = null; }
+  $("sendsub").textContent = size(sent) + " of " + size(all) + (left ? sendPace(sent, all) : "");
+  stayOn();
 }
+let sendPace = pace();
+
+// ---- Keeping the phone awake ---------------------------------------------
+// Browsers let only encrypted pages ask for it. What works elsewhere: a phone
+// does not lock by itself while a film plays, and pages with sound go on when
+// it is locked. Both are silent here, and play only during longer transfers.
+
+const film = $("film"), hush = $("hush");
+let stay = true, since = 0;
+try { stay = localStorage.getItem("stay") !== "0"; } catch (e) { /* as it is */ }
+
+// Phones start films only after a touch; loading them then is enough.
+addEventListener("click", () => {
+  if (navigator.wakeLock || !stay) return;
+  film.load();
+  hush.load();
+}, { once: true, capture: true });
+// A film that repeats by itself would not count as one that is watched.
+film.addEventListener("timeupdate", () => { if (film.currentTime > 25) film.currentTime = 0; });
 
 async function stayOn() {
-  // Works only where the browser allows it on such a page.
-  if (wake || !navigator.wakeLock) return;
-  try { wake = await navigator.wakeLock.request("screen"); wake.addEventListener("release", () => wake = null); } catch (e) { wake = null; }
+  const on = moving() && stay;
+  since = on ? since || Date.now() : 0;
+  if (navigator.wakeLock) {
+    if (!on) { if (wake) wake.release().catch(() => { }); wake = null; return; }
+    if (wake || document.hidden) return;
+    wake = "soon";
+    try {
+      const w = await navigator.wakeLock.request("screen");
+      if (wake !== "soon") return w.release();
+      wake = w;
+      w.addEventListener("release", () => { if (wake === w) wake = null; });
+    } catch (e) { wake = null; }
+    return;
+  }
+  // A few photos are sent before that matters, and music would stop for them.
+  const play = on && Date.now() - since > 4000, quiet = on && document.hidden;
+  if (play && !quiet) { if (film.paused) film.play().catch(() => { }); } else if (!film.paused) film.pause();
+  if (quiet) {
+    if (hush.paused) hush.play().catch(() => { });
+    if (navigator.mediaSession && window.MediaMetadata) navigator.mediaSession.metadata = new MediaMetadata({ title: "Transfer is going on", artist: "SendForge" });
+  } else if (!hush.paused) hush.pause();
 }
+setInterval(() => { if (moving() || !film.paused || !hush.paused) stayOn(); }, 2000);
 
 $("clear").onclick = () => {
   for (const q of queue.splice(0)) q.li.remove();
@@ -346,7 +497,7 @@ async function send(q) {
     if (++lost > 360) { fail(q, "The PC did not answer any more."); return false; }
     q.state = "pause";
     draw(q);
-    await sleep(Math.min(5000, 500 * lost));
+    await nap(Math.min(5000, 500 * lost));
     return q.state !== "gone";
   };
   // A phone may refuse to read a file, for example one that is only in its cloud.
@@ -413,11 +564,16 @@ $("textform").addEventListener("submit", async e => {
   else toast(r.data.text || "That did not work. Is the PC still there?");
 });
 
-$("menu").onclick = () => $("options").showModal();
+$("menu").onclick = () => { $("stay").checked = stay; $("options").showModal(); };
 $("options").addEventListener("close", async () => {
   const v = $("options").returnValue;
   $("options").returnValue = "";
-  if (v === "save") await call("name", { name: $("myname").value });
+  if (v === "save") {
+    stay = $("stay").checked;
+    try { localStorage.setItem("stay", stay ? "1" : "0"); } catch (e) { /* only for now */ }
+    stayOn();
+    await call("name", { name: $("myname").value });
+  }
   if (v === "leave") { await call("leave", {}); start(); }
 });
 

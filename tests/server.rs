@@ -133,7 +133,7 @@ fn other_web_pages_cannot_use_it() {
 fn guessing_the_digits_ends_quickly() {
     let s = set(false);
     let code = s.hub.look(&Default::default()).unwrap().code;
-    let wrong = if code == "123456" { "654321" } else { "123456" };
+    let wrong = if code == "123" { "321" } else { "123" };
     let mut seen = vec![];
     for _ in 0..7 {
         seen.push(Phone::pair(s.port, json!({"code": wrong, "name": "x"})).unwrap().1);
@@ -309,6 +309,33 @@ fn downloads() {
         assert_eq!(v, data);
     }
     assert_eq!(p.get(&format!("/api/file/{}", id(2))).unwrap().status, 404);
+    // A ZIP that was cut off goes on with the same bytes, from anywhere in it.
+    let zip = format!("/api/zip/{}", id(2));
+    let whole = p.get(&zip).unwrap();
+    let tag = whole.header("etag").unwrap().to_string();
+    let n = whole.body.len();
+    for (from, to) in [(1, n - 1), (n / 2, n - 1), (n - 3, n - 1), (40, 65_600), (0, 9)] {
+        let more = format!("Range: bytes={from}-{to}\r\nIf-Range: {tag}\r\n");
+        let r = p.ask("GET", &zip, &more, b"").unwrap();
+        assert_eq!(
+            (r.status, r.header("content-range")),
+            (206, Some(format!("bytes {from}-{to}/{n}").as_str()))
+        );
+        assert!(r.body == whole.body[from..=to], "{from}-{to}");
+    }
+    std::fs::write(dir.join("sub").join("new.txt"), "new").unwrap();
+    let more = format!("Range: bytes=9-\r\nIf-Range: {tag}\r\n");
+    let r = p.ask("GET", &zip, &more, b"").unwrap();
+    assert!(r.status == 200 && r.body.len() > n);
+    // The page hears what is saved.
+    let v = p.get("/api/progress").unwrap().json();
+    let v = v["down"].as_array().unwrap();
+    assert!(
+        v.len() == 3 && v.iter().all(|x| x["state"] == "done" && x["done"] == x["total"]),
+        "{v:?}"
+    );
+    let r = p.ask("GET", "/awake.mp4", "Range: bytes=0-1\r\n", b"").unwrap();
+    assert_eq!((r.status, r.body.len()), (206, 2));
     // Taken back, and deleted.
     std::fs::remove_file(dir.join("film ش.mp4")).unwrap();
     assert_eq!(p.get(&film).unwrap().status, 410);

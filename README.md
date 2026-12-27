@@ -20,7 +20,7 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
   <img alt="Phone app" src="https://img.shields.io/badge/app%20on%20the%20phone-not%20needed-18D08C?style=flat-square" />
   <img alt="Interrupted transfers" src="https://img.shields.io/badge/interrupted%20transfers-go%20on-1B8FD8?style=flat-square" />
   <img alt="No telemetry" src="https://img.shields.io/badge/telemetry-none-10C98F?style=flat-square" />
-  <img alt="Tests" src="https://img.shields.io/badge/tests-64%20passing-10C98F?style=flat-square" />
+  <img alt="Tests" src="https://img.shields.io/badge/tests-66%20passing-10C98F?style=flat-square" />
   <img alt="Made by Zheer Khalid" src="https://img.shields.io/badge/made%20by-Zheer%20Khalid-FF5A4E?style=flat-square" />
 </p>
 
@@ -50,6 +50,8 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 <img src="docs/screenshots/phone-main.png" alt="The page on the phone" width="250" />
 &nbsp;&nbsp;
 <img src="docs/screenshots/phone-sending.png" alt="Sending from the phone" width="250" />
+&nbsp;&nbsp;
+<img src="docs/screenshots/phone-saving.png" alt="Saving on the phone, with the progress of each file" width="250" />
 </div>
 
 ## ✨ Features
@@ -61,6 +63,7 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 ### 📥 From the phone
 - Photos, videos and any other files, **many at once and of any size** your drive has room for
 - Take a picture with the camera and send it straight away; whole folders from Android
+- **Progress for each file and for all**, with speed and time left
 - **Wi-Fi gone or screen locked?** The transfer goes on where it stopped
 - Text and links, with one click to copy or open
 - Files keep their date, and **nothing is ever overwritten**: a second `photo.jpg` becomes `photo (2).jpg`
@@ -72,7 +75,8 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 - **Drop files or folders** on the window, press Ctrl+V, or use *Send to* in File Explorer
 - They appear on the phone at once, with small pictures
 - Look at photos, videos and PDFs without saving them first
-- One file, a folder as ZIP, or everything in one tap
+- One file, a folder as ZIP, or everything in one tap, with **progress on the phone for each file and for all**
+- A download that was cut off can go on where it stopped, also in the middle of a ZIP
 - Copied pictures and texts can be pasted as they are
 
 </td>
@@ -103,7 +107,7 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 ## 🔒 Privacy and safety
 
 - **Everything stays in your own network.** SendForge has no server on the internet, no account and no telemetry. Devices from outside the local network are refused.
-- **Nobody gets in without the code.** The QR code holds a random 120-bit key. The six digits change after five wrong tries. *New code* makes the old one useless, and you can choose to be asked before each new phone.
+- **Nobody gets in without the code.** The QR code holds a random 120-bit key. The three digits are for typing by hand: they change after five wrong tries, and after 15 they are switched off until you press *New code*, so nobody can try them all. *New code* also makes the old one useless, and you can choose to be asked before each new phone.
 - **A phone sees only what you offer**, never your drives. What it sends lands only in the folder you chose.
 - Programs and documents that arrive are marked as downloaded, so Windows and Office are careful with them, and SendForge asks before it opens a program.
 - The firewall rule is for SendForge only and for your local network only. You can remove it in Settings.
@@ -116,14 +120,15 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 | File | What it is |
 |---|---|
 | `SendForge-Setup.exe` | Installer, for your account only, no administrator needed |
-| `SendForge-1.0.1-portable-x64.zip` | Portable: unpack and start; settings stay next to it |
+| `SendForge-1.1.0-portable-x64.zip` | Portable: unpack and start; settings stay next to it |
 | `SendForge.exe` | Just the program |
 
 It is also in [ForgeDock](https://github.com/zheerkhalid/forgedock), which keeps it up to date. The files are not signed yet, so Windows may say "unknown publisher".
 
 ## 💡 Good to know
 
-- Keep the page open on the phone until everything is sent. Phones stop pages in the background; when you come back, the transfer goes on.
+- **When the phone locks:** during longer transfers the page keeps the screen on, so that the phone does not lock by itself (it plays a silent film for that, which may pause your music; you can switch it off under *⋯*). If you lock it yourself, the page tries to go on, but the phone may stop it. Then the transfer waits, up to six hours, and goes on when you unlock the phone.
+- Files you save are fetched by the phone's own browser. If it stopped one, tap the arrow in its list of downloads to go on.
 - Phone and PC must be in the **same network**. Guest Wi-Fi and some hotels, schools and offices keep devices apart.
 - Some Android browsers ask whether to keep a file from a page without a certificate. That is this page: choose *Keep*.
 - iPhones save files to *Files*. For *Photos*, tap the small picture, hold it and choose *Save to Photos*. When an iPhone picks photos, it may turn HEIC into JPEG by itself.
@@ -140,10 +145,11 @@ SendForge.exe --demo                      invented phones and files, no network
 ## 🧪 Not tested yet
 
 - Real Android phones, and long transfers with a real iPhone (connecting and the list of files work)
+- Keeping the screen on, and going on while locked, with real phones
 - The firewall button and the installer on many different PCs
 - The *Join my Wi-Fi* code with a real Wi-Fi
 
-What was tested: 64 automatic tests, with a server attacked in many ways, and the page in a browser with phone-sized screens, where a 30 MB film survived a broken connection byte for byte.
+What was tested: 66 automatic tests, with a server attacked in many ways, and the page in a browser with phone-sized screens, where a 30 MB film survived a broken connection byte for byte.
 
 ## 🛠️ Build it yourself
 

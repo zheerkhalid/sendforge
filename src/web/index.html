@@ -21,9 +21,9 @@
 
 <main id="pair" hidden>
   <h1>Connect to your PC</h1>
-  <p>Point your camera at the code in the SendForge window, or type the six digits shown under it.</p>
+  <p>Point your camera at the code in the SendForge window, or type the three digits shown under it.</p>
   <form id="codeform">
-    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="9" placeholder="000 000" aria-label="Six digits">
+    <input id="code" inputmode="numeric" autocomplete="one-time-code" maxlength="3" placeholder="000" aria-label="Three digits">
     <button class="main">Connect</button>
   </form>
   <p id="pairerror" class="bad" role="alert"></p>
@@ -60,8 +60,14 @@
   <section id="sending" hidden aria-label="On the way to the PC">
     <div class="head"><h2 id="sendtitle">Sending</h2><button id="clear" class="quiet">Clear</button></div>
     <div class="bar whole"><i id="allbar"></i></div>
-    <p id="keep" class="hint">Keep this page open until everything is sent.</p>
+    <p id="sendsub" class="sub"></p>
+    <p id="keep" class="hint">Keep this page open until everything is sent. If the phone locks, it goes on when you unlock it.</p>
     <ul id="queue"></ul>
+  </section>
+  <section id="saving" hidden aria-label="On the way to this phone">
+    <div class="head"><h2 id="savetitle">Saving</h2><button id="saveclear" class="quiet">Hide</button></div>
+    <div class="bar whole"><i id="savebar"></i></div>
+    <p id="savesub" class="sub"></p>
   </section>
   <section aria-label="From the PC">
     <div class="head"><h2>From your PC</h2><a id="all" class="button" href="/api/zip/all" download hidden>Download all</a></div>
@@ -75,10 +81,13 @@
     <h2>Options</h2>
     <label for="myname">Name of this phone</label>
     <input id="myname" maxlength="40" dir="auto">
+    <label class="check"><input id="stay" type="checkbox"> <span>Keep the screen on during transfers. Music on this phone may pause meanwhile.</span></label>
     <div class="row"><button value="close">Close</button><button class="main" value="save">Save</button></div>
     <button class="danger" value="leave">Disconnect this phone</button>
   </form>
 </dialog>
+<video id="film" src="/awake.mp4" preload="none" playsinline tabindex="-1" aria-hidden="true"></video>
+<audio id="hush" src="/quiet.m4a" preload="none" loop></audio>
 <div id="toast" role="status" aria-live="polite"></div>
 <script src="/app.js"></script>
 </body>

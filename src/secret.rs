@@ -22,13 +22,14 @@ pub fn pair_key() -> String {
         .collect()
 }
 
-/// Six digits to type by hand.
+/// Three digits to type by hand. So few are only safe because `Hub::pair`
+/// switches them off after a handful of wrong tries.
 pub fn code() -> String {
     loop {
-        // Values above the last full million would make some codes likelier.
+        // Values above the last full thousand would make some codes likelier.
         let n = u32::from_le_bytes(random());
-        if n < 4_294_000_000 {
-            return format!("{:06}", n % 1_000_000);
+        if n < 4_294_967_000 {
+            return format!("{:03}", n % 1000);
         }
     }
 }
@@ -64,7 +65,7 @@ mod tests {
         assert_ne!(k, pair_key());
         for _ in 0..200 {
             let c = code();
-            assert!(c.len() == 6 && c.bytes().all(|b| b.is_ascii_digit()));
+            assert!(c.len() == 3 && c.bytes().all(|b| b.is_ascii_digit()));
         }
         assert_eq!((session().len(), id().len()), (64, 24));
     }

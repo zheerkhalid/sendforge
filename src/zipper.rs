@@ -20,6 +20,8 @@ pub struct Entry {
     pub dir: bool,
     /// Date and time the way ZIP stores them.
     pub time: (u16, u16),
+    /// Which of the things given to `collect` it belongs to.
+    pub root: usize,
 }
 
 fn packed(size: u64) -> u64 {
@@ -82,6 +84,40 @@ pub fn length(entries: &[Entry]) -> u64 {
         22
     };
     at + dir + end
+}
+
+/// Where each of the `n` things given to `collect` begins and ends in the ZIP.
+pub fn spans(entries: &[Entry], n: usize) -> Vec<(u64, u64)> {
+    let mut v = vec![(0, 0); n];
+    let mut at = 0u64;
+    for e in entries {
+        let end = at + local_len(e);
+        if let Some(s) = v.get_mut(e.root) {
+            if s.1 == 0 {
+                s.0 = at;
+            }
+            s.1 = end;
+        }
+        at = end;
+    }
+    v
+}
+
+/// Differs when the ZIP would. A download that was cut off may only go on
+/// with exactly the same bytes.
+pub fn mark(entries: &[Entry]) -> String {
+    let mut s = String::new();
+    for e in entries {
+        s.push_str(&format!(
+            "{}\n{}\n{} {} {}\n",
+            e.path.display(),
+            e.name,
+            e.size,
+            e.time.0,
+            e.time.1
+        ));
+    }
+    crate::secret::hash(&s)
 }
 
 fn head(e: &Entry, w: &mut Vec<u8>) {
@@ -233,7 +269,8 @@ pub fn fits(p: &Path) -> bool {
 pub fn collect(roots: &[PathBuf]) -> io::Result<Vec<Entry>> {
     let mut out: Vec<Entry> = Vec::new();
     let mut used = std::collections::HashSet::new();
-    for r in roots {
+    for (i, r) in roots.iter().enumerate() {
+        let from = out.len();
         let base = r
             .file_name()
             .map_or_else(|| "Drive".into(), |n| n.to_string_lossy().into_owned());
@@ -247,6 +284,7 @@ pub fn collect(roots: &[PathBuf]) -> io::Result<Vec<Entry>> {
             n += 1;
         }
         add(r, name, 0, &mut out)?;
+        out[from..].iter_mut().for_each(|e| e.root = i);
     }
     Ok(out)
 }
@@ -267,6 +305,7 @@ fn add(p: &Path, name: String, depth: usize, out: &mut Vec<Entry>) -> io::Result
             size: 0,
             dir: true,
             time,
+            root: 0,
         });
         let mut inside: Vec<_> = std::fs::read_dir(p)?.collect::<io::Result<_>>()?;
         inside.sort_by_key(|e| e.file_name());
@@ -285,6 +324,7 @@ fn add(p: &Path, name: String, depth: usize, out: &mut Vec<Entry>) -> io::Result
             size: m.len(),
             dir: false,
             time,
+            root: 0,
         });
     }
     Ok(())
@@ -358,6 +398,7 @@ mod tests {
                 size: 0,
                 dir: true,
                 time: (0x21, 0),
+                root: 0,
             })
             .collect();
         let mut out = Vec::new();

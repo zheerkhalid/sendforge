@@ -19,6 +19,11 @@ use std::time::Duration;
 const PAGE: &str = include_str!("web/index.html");
 const STYLE: &str = include_str!("web/app.css");
 const SCRIPT: &str = include_str!("web/app.js");
+/// For phones whose pages may not simply ask to keep the screen on.
+const FILM: &[u8] = include_bytes!("web/awake.mp4");
+const HUSH: &[u8] = include_bytes!("web/quiet.m4a");
+/// A locked phone may take nothing for a while; its download then goes on.
+const LOCKED: Duration = Duration::from_secs(10 * 60);
 const MAX_CONNECTIONS: usize = 160;
 const MAX_FROM_ONE: usize = 40;
 /// One part of a file, as the page cuts it, with some room.
@@ -225,6 +230,8 @@ fn route(hub: &Arc<Hub>, c: &mut Conn, r: &Request, ip: &str) -> Result<(), Bad>
             "/app.css" => return page(c, "text/css; charset=utf-8", STYLE.as_bytes()),
             "/app.js" => return page(c, "text/javascript; charset=utf-8", SCRIPT.as_bytes()),
             "/icon.png" | "/favicon.ico" => return page(c, "image/png", crate::ui::ICON_PNG),
+            "/awake.mp4" => return clip(c, r, "video/mp4", FILM),
+            "/quiet.m4a" => return clip(c, r, "audio/mp4", HUSH),
             "/app.webmanifest" => {
                 let m = json!({"name": "SendForge", "short_name": "SendForge", "start_url": "/", "display": "standalone",
                     "background_color": "#10121a", "theme_color": "#10121a",
@@ -262,6 +269,7 @@ fn route(hub: &Arc<Hub>, c: &mut Conn, r: &Request, ip: &str) -> Result<(), Bad>
         (true, "file") => file(hub, c, r, &me, id),
         (true, "thumb") => thumb(hub, c, r, &me, id),
         (true, "zip") => zip(hub, c, r, &me, id),
+        (true, "progress") => answer(c, 200, &json!({"down": down(hub, &me.id)})),
         (true, "upload") => say(
             c,
             hub.upload_state(&me.id, id)
@@ -322,6 +330,7 @@ fn say(c: &mut Conn, r: Result<serde_json::Value, Refused>) -> Result<(), Bad> {
         Err(Refused::Unknown) => (401, json!({"error": "pair"})),
         Err(Refused::WrongCode) => (403, json!({"error": "code"})),
         Err(Refused::TooManyTries) => (429, json!({"error": "tries"})),
+        Err(Refused::DigitsOff) => (429, json!({"error": "off"})),
         Err(Refused::Gone) => (410, json!({"error": "gone", "text": "It is no longer there."})),
         Err(Refused::Offset(n)) => (409, json!({"error": "offset", "done": n})),
         Err(Refused::Full(t)) => (507, json!({"error": "full", "text": t})),
@@ -355,6 +364,38 @@ fn pair(hub: &Arc<Hub>, c: &mut Conn, ip: &str, me: Option<Device>) -> Result<()
     }
 }
 
+/// How far this phone is with what it saves.
+fn down(hub: &Hub, device: &str) -> Vec<serde_json::Value> {
+    hub.progress(device)
+        .iter()
+        .map(|p| {
+            let state = match (p.going, p.complete) {
+                (true, _) => "going",
+                (_, true) => "done",
+                _ => "stopped",
+            };
+            json!({"id": p.share, "done": p.done, "total": p.total, "state": state})
+        })
+        .collect()
+}
+
+/// A few seconds of nothing, in parts: iPhones play it only that way.
+fn clip(c: &mut Conn, r: &Request, kind: &str, b: &[u8]) -> Result<(), Bad> {
+    let mut h = headers(kind, NOTHING);
+    h.push(("Accept-Ranges", "bytes".into()));
+    match http::range(r.header("range"), b.len() as u64) {
+        Ok(None) => send(c, r, 200, &h, b),
+        Ok(Some((from, to))) => {
+            h.push(("Content-Range", format!("bytes {from}-{to}/{}", b.len())));
+            send(c, r, 206, &h, &b[from as usize..=to as usize])
+        }
+        Err(http::Outside) => {
+            h.push(("Content-Range", format!("bytes */{}", b.len())));
+            send(c, r, 416, &h, b"")
+        }
+    }
+}
+
 /// What the phone shows. With `v` it waits until something is different.
 fn state(hub: &Arc<Hub>, c: &mut Conn, r: &Request, me: &Device) -> Result<(), Bad> {
     let v = match r.arg("v").and_then(|v| v.parse().ok()) {
@@ -381,7 +422,8 @@ fn state(hub: &Arc<Hub>, c: &mut Conn, r: &Request, me: &Device) -> Result<(), B
     answer(
         c,
         200,
-        &json!({"v": v, "pc": hub.pc, "name": me.name, "allowed": me.allowed, "items": items}),
+        &json!({"v": v, "pc": hub.pc, "name": me.name, "allowed": me.allowed, "items": items,
+            "down": down(hub, &me.id)}),
     )
 }
 
@@ -468,7 +510,8 @@ fn file(hub: &Arc<Hub>, c: &mut Conn, r: &Request, me: &Device, id: &str) -> Res
     // Pictures and films looked at in the page are not "sent" files.
     let mut guard = view
         .is_none()
-        .then(|| hub.send_begin(&me.id, vec![id.into()], from, size));
+        .then(|| hub.send_begin(&me.id, vec![(id.into(), 0, size)], from, size));
+    c.patience(LOCKED);
     let mut buf = vec![0u8; 256 * 1024];
     let mut left = len;
     while left > 0 {
@@ -489,6 +532,7 @@ fn file(hub: &Arc<Hub>, c: &mut Conn, r: &Request, me: &Device, id: &str) -> Res
             return Err(Bad::Gone);
         }
     }
+    c.patience(http::PATIENCE);
     Ok(())
 }
 
@@ -534,27 +578,66 @@ fn zip(hub: &Arc<Hub>, c: &mut Conn, r: &Request, me: &Device, id: &str) -> Resu
     let len = zipper::length(&entries);
     let mut h = headers("application/zip", NOTHING);
     h.push(("Content-Disposition", disposition("attachment", &format!("{name}.zip"))));
-    c.head(200, len, &h).map_err(|_| Bad::Gone)?;
+    h.push(("Accept-Ranges", "bytes".into()));
+    let tag = format!("\"{}\"", zipper::mark(&entries));
+    let same = r.header("if-range").is_none_or(|x| x == tag);
+    h.push(("ETag", tag));
+    let part = match http::range(r.header("range").filter(|_| same), len) {
+        Ok(p) => p,
+        Err(http::Outside) => {
+            h.push(("Content-Range", format!("bytes */{len}")));
+            return send(c, r, 416, &h, b"");
+        }
+    };
+    let (from, to) = part.unwrap_or((0, len - 1));
+    if part.is_some() {
+        h.push(("Content-Range", format!("bytes {from}-{to}/{len}")));
+    }
+    c.head(if part.is_some() { 206 } else { 200 }, to - from + 1, &h)
+        .map_err(|_| Bad::Gone)?;
     if r.method == "HEAD" {
         return Ok(());
     }
+    let shares = ids
+        .into_iter()
+        .zip(zipper::spans(&entries, roots.len()))
+        .map(|(id, (a, b))| (id, a, b))
+        .collect();
+    c.patience(LOCKED);
     let mut out = Counted {
+        g: hub.send_begin(&me.id, shares, from, len),
         c,
-        g: hub.send_begin(&me.id, ids, 0, len),
+        skip: from,
+        left: to - from + 1,
     };
-    zipper::write(&entries, &mut out).map_err(|_| Bad::Gone)
+    // The start is made again and thrown away: its checksums are needed.
+    let r = zipper::write(&entries, &mut out);
+    if out.left > 0 {
+        return r.map_err(|_| Bad::Gone).and(Err(Bad::Gone));
+    }
+    out.c.patience(http::PATIENCE);
+    Ok(())
 }
 
 struct Counted<'a> {
     c: &'a mut Conn,
     g: crate::hub::SendGuard,
+    /// What the phone has already.
+    skip: u64,
+    left: u64,
 }
 
 impl io::Write for Counted<'_> {
     fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+        let all = b.len();
+        let b = &b[self.skip.min(all as u64) as usize..];
+        self.skip -= (all - b.len()) as u64;
+        let b = &b[..self.left.min(b.len() as u64) as usize];
         self.c.write_all(b)?;
-        if self.g.sent(b.len() as u64) {
-            Ok(b.len())
+        self.left -= b.len() as u64;
+        // An error is also how the making of the ZIP ends early.
+        if self.g.sent(b.len() as u64) && self.left > 0 {
+            Ok(all)
         } else {
             Err(io::ErrorKind::ConnectionAborted.into())
         }
