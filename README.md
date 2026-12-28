@@ -89,6 +89,7 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 - One button adds the missing firewall rule
 - **Join my Wi-Fi** shows a second code that brings a phone into your Wi-Fi without typing the password
 - No Wi-Fi at all? Use the mobile hotspot of Windows; SendForge finds it
+- **Faster transfers**: one button starts that hotspot on the fast 5 GHz band, where the PC can, and shows a code to join it. Files then skip the router
 
 </td>
 <td valign="top">
@@ -120,7 +121,7 @@ Point the phone's camera at the code on the screen and a page opens: **no app on
 | File | What it is |
 |---|---|
 | `SendForge-Setup.exe` | Installer, for your account only, no administrator needed |
-| `SendForge-1.1.0-portable-x64.zip` | Portable: unpack and start; settings stay next to it |
+| `SendForge-1.2.0-portable-x64.zip` | Portable: unpack and start; settings stay next to it |
 | `SendForge.exe` | Just the program |
 
 It is also in [ForgeDock](https://github.com/zheerkhalid/forgedock), which keeps it up to date. The files are not signed yet, so Windows may say "unknown publisher".
@@ -146,10 +147,11 @@ SendForge.exe --demo                      invented phones and files, no network
 
 - Real Android phones, and long transfers with a real iPhone (connecting and the list of files work)
 - Keeping the screen on, and going on while locked, with real phones
+- *Faster transfers* switching a real hotspot on and off, and the speeds with real phones: they were measured on a simulated link
 - The firewall button and the installer on many different PCs
 - The *Join my Wi-Fi* code with a real Wi-Fi
 
-What was tested: 66 automatic tests, with a server attacked in many ways, and the page in a browser with phone-sized screens, where a 30 MB film survived a broken connection byte for byte.
+What was tested: 69 automatic tests, with a server attacked in many ways, and the page in a browser with phone-sized screens, where a 30 MB film survived a broken connection byte for byte.
 
 ## 🛠️ Build it yourself
 

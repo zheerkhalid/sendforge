@@ -27,7 +27,7 @@ const LOCKED: Duration = Duration::from_secs(10 * 60);
 const MAX_CONNECTIONS: usize = 160;
 const MAX_FROM_ONE: usize = 40;
 /// One part of a file, as the page cuts it, with some room.
-pub const MAX_PART: u64 = 32 * 1024 * 1024;
+pub const MAX_PART: u64 = 80 * 1024 * 1024;
 const COOKIE: &str = "sendforge";
 const POLL: Duration = Duration::from_secs(20);
 

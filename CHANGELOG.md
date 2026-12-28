@@ -4,6 +4,20 @@ All notable changes to SendForge are listed here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/).
 
+## [1.2.0] - 2026-12-28
+
+### Added
+
+- **Faster transfers**: a button that switches on Windows' mobile hotspot on the fast 5 GHz band and shows
+  a code to join it. Files then go straight from the phone to the PC instead of over the router. The same
+  window says how fast this PC's Wi-Fi link is and what to expect from it.
+
+### Changed
+
+- **Sending from the phone is faster.** Fast connections get longer parts, so the phone waits less between
+  them, and small files such as photos go four at a time. On a simulated link of 40 MB/s a big file went
+  from 34 to 38 MB/s, and 60 photos from 24 to 30 MB/s.
+
 ## [1.1.0] - 2026-12-27
 
 ### Added

@@ -8,6 +8,7 @@ pub mod clip;
 pub mod clock;
 pub mod config;
 pub mod firewall;
+pub mod hotspot;
 pub mod http;
 pub mod hub;
 pub mod names;

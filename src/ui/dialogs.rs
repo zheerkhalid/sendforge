@@ -6,6 +6,8 @@ use super::widgets::*;
 use super::{bidi, qr};
 use crate::config::ThemeChoice;
 use crate::firewall::{self, Verdict};
+use crate::hotspot::Hotspot;
+use crate::nets::Kind;
 use eframe::egui::{self, vec2, Align, Layout, RichText, Ui};
 
 pub fn show(app: &mut App, ctx: &egui::Context) {
@@ -41,6 +43,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         Dialog::Help => modal(ctx, "help", 620.0, |ui| help(app, ui)),
         Dialog::Firewall => modal(ctx, "firewall", 480.0, |ui| fire(app, ui)) && !app.asking,
         Dialog::Wifi(w) => modal(ctx, "wifi", 380.0, |ui| wifi(ui, w)),
+        Dialog::Faster(h) => modal(ctx, "faster", 460.0, |ui| faster(app, ui, h)),
         Dialog::Text(t) => modal(ctx, "text", 480.0, |ui| text(app, ui, t)),
         Dialog::Read(t) => modal(ctx, "read", 560.0, |ui| read(app, ui, t)),
         Dialog::OpenRisky(p) => {
@@ -165,6 +168,141 @@ fn wifi(ui: &mut Ui, w: &Option<Result<crate::wifi::Wifi, String>>) -> bool {
         primary_button(ui, "Done", true).clicked()
     })
     .inner
+}
+
+fn faster(app: &mut App, ui: &mut Ui, h: &mut Option<Result<Hotspot, String>>) -> bool {
+    let p = pal(ui);
+    modal_title(ui, "Faster transfers");
+    let net = app.net().cloned();
+    let link = if app.demo {
+        Some(200_000_000)
+    } else {
+        net.as_ref().and_then(|n| crate::nets::speed(&n.guid))
+    };
+    let on = matches!(h, Some(Ok(Hotspot { join: Some(_), .. })));
+    match (net.map(|n| n.kind), link) {
+        _ if on => {}
+        (Some(Kind::Wifi), Some(l)) => {
+            let (a, b) = crate::hotspot::over_router(l);
+            para(
+                ui,
+                &format!(
+                    "Files now cross the air twice: from the phone to your router, and from there to this PC. This PC's Wi-Fi \
+                     link is {} Mbps at the moment, which usually gives {a} to {b} MB per second.",
+                    l / 1_000_000
+                ),
+            );
+        }
+        (Some(Kind::Cable), _) => para(
+            ui,
+            "This PC is connected by cable, which is good: only the phone's Wi-Fi counts. Stay near the router, and use its \
+             5 GHz Wi-Fi on the phone.",
+        ),
+        _ => para(ui, "The way between the phone and this PC decides how fast files go."),
+    }
+    ui.add_space(6.0);
+    let mut switch = None;
+    match h {
+        None => {
+            ui.vertical_centered(|ui| {
+                ui.add_space(20.0);
+                ui.spinner();
+                ui.add_space(20.0);
+            });
+        }
+        Some(Ok(s)) => match &s.join {
+            Some(w) => {
+                ui.vertical_centered(|ui| {
+                    ui.label(RichText::new("1. Join the hotspot of this PC").font(semibold(15.0)));
+                    qr::show(ui, &w.code, 210.0, "QR code that joins the hotspot of this PC");
+                    bidi::wrapped(ui, &w.name, 15.0, p.text);
+                    ui.label(
+                        RichText::new("This code contains the hotspot's password.")
+                            .size(12.5)
+                            .color(p.muted),
+                    );
+                    ui.add_space(6.0);
+                    ui.label(RichText::new("2. Press Done and scan the code in the main window").font(semibold(15.0)));
+                });
+                ui.add_space(6.0);
+                if s.fast {
+                    para(ui, "It uses the fast 5 GHz band. If the phone does not see it, choose 2.4 GHz in Windows' settings.");
+                } else if s.can_fast {
+                    note(ui, Icon::WARNING, p.warn, "It may be using the slow 2.4 GHz band.");
+                    if button(ui, "Use 5 GHz")
+                        .on_hover_text("Connected phones have to join again")
+                        .clicked()
+                    {
+                        switch = Some(true);
+                    }
+                } else {
+                    para(
+                        ui,
+                        "This PC's Wi-Fi can make a hotspot only on the slower 2.4 GHz band.",
+                    );
+                }
+            }
+            None => {
+                para(
+                    ui,
+                    if s.can_fast {
+                        "Usually faster: this PC makes its own 5 GHz Wi-Fi, and the phone connects straight to it."
+                    } else {
+                        "This PC can make its own Wi-Fi for the phone, but only on the slower 2.4 GHz band. That helps when the \
+                         router is far away."
+                    },
+                );
+                ui.add_space(4.0);
+                para(
+                    ui,
+                    "SendForge switches on Windows' mobile hotspot for this. It stays on, and on 5 GHz, until you change it. \
+                     While a phone is connected, it uses the internet of this PC.",
+                );
+            }
+        },
+        Some(Err(e)) => note(ui, Icon::WARNING, p.warn, e),
+    }
+    ui.add_space(12.0);
+    let close = ui
+        .with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let close = match h {
+                Some(Ok(s)) if s.join.is_none() => {
+                    if primary_button(ui, &Icon::BOLT.with("Turn on the hotspot"), true).clicked() {
+                        switch = Some(true);
+                    }
+                    button(ui, "Not now").clicked()
+                }
+                Some(Ok(_)) => {
+                    let done = primary_button(ui, "Done", true).clicked();
+                    if button(ui, "Turn it off").clicked() {
+                        switch = Some(false);
+                    }
+                    done
+                }
+                _ => button(ui, "Close").clicked(),
+            };
+            if h.is_some() && button(ui, "Windows' settings").clicked() {
+                crate::shell::open("ms-settings:network-mobilehotspot");
+            }
+            close
+        })
+        .inner;
+    if let Some(on) = switch {
+        if app.demo {
+            app.dialog = super::demo::faster(on);
+            return true;
+        }
+        *h = None;
+        app.background(move || {
+            let r = if on {
+                crate::hotspot::start()
+            } else {
+                crate::hotspot::stop()
+            };
+            Some(Msg::Hotspot(r, true))
+        });
+    }
+    close
 }
 
 /// Several lines; a single right-to-left one is drawn by Windows.

@@ -7,6 +7,7 @@ use super::{bidi, demo, dialogs, lists, qr};
 use crate::clip::Content;
 use crate::config::{self, Settings, ThemeChoice};
 use crate::firewall::Verdict;
+use crate::hotspot::Hotspot;
 use crate::hub::{Event, Hub, Look, Rules};
 use crate::nets::{self, Net};
 use crate::server::{self, Server};
@@ -42,6 +43,8 @@ pub enum Msg {
     Allowed(Result<bool, String>),
     Removed(Result<bool, String>),
     Wifi(Result<Wifi, String>),
+    /// The hotspot was looked at, or switched on or off by the user.
+    Hotspot(Result<Hotspot, String>, bool),
     Pasted(Option<Content>),
 }
 
@@ -53,6 +56,8 @@ pub enum Dialog {
     /// The question before the first start.
     Firewall,
     Wifi(Option<Result<Wifi, String>>),
+    /// How files go faster. Nothing yet: Windows is busy.
+    Faster(Option<Result<Hotspot, String>>),
     Text(String),
     /// A whole text that came from the phone.
     Read(String),
@@ -86,6 +91,8 @@ pub struct App {
     pub demo: bool,
     /// The buttons of the administrator question wait for Windows.
     pub asking: bool,
+    /// The hotspot was just switched on; its network is chosen when it shows up.
+    to_hotspot: bool,
     pub port_text: String,
     /// A text that was typed but not sent yet.
     pub draft: String,
@@ -150,6 +157,7 @@ impl App {
             fire: None,
             demo: o.demo,
             asking: false,
+            to_hotspot: false,
             port_text: settings.port.to_string(),
             draft: String::new(),
             server: None,
@@ -272,6 +280,25 @@ impl App {
         if self.server.is_none() {
             self.listen();
         }
+    }
+
+    fn use_hotspot(&mut self, on: bool) {
+        let there = self
+            .nets
+            .iter()
+            .find(|n| n.kind == nets::Kind::Hotspot)
+            .map(|n| n.name.clone());
+        self.to_hotspot = on && there.is_none();
+        if on {
+            if let Some(n) = there {
+                self.settings.network = n;
+            }
+        } else if there.is_some_and(|n| n == self.settings.network) {
+            // Back to what fits best.
+            self.settings.network.clear();
+        }
+        self.changed();
+        self.tell_watcher();
     }
 
     pub fn tell_watcher(&self) {
@@ -403,6 +430,17 @@ impl App {
             Msg::Nets(n) => {
                 if n != self.nets {
                     self.nets = n;
+                    // The one just switched on is meant to be used.
+                    if let Some(h) = self
+                        .nets
+                        .iter()
+                        .find(|n| n.kind == nets::Kind::Hotspot)
+                        .filter(|_| self.to_hotspot)
+                    {
+                        self.settings.network = h.name.clone();
+                        self.to_hotspot = false;
+                        self.changed();
+                    }
                     self.tell_watcher();
                 }
             }
@@ -451,6 +489,14 @@ impl App {
                     }
                     Ok(false) => {}
                     Err(e) => self.error(e),
+                }
+            }
+            Msg::Hotspot(h, switched) => {
+                if switched {
+                    self.use_hotspot(h.as_ref().is_ok_and(|h| h.join.is_some()));
+                }
+                if matches!(self.dialog, Dialog::Faster(_)) {
+                    self.dialog = Dialog::Faster(Some(h));
                 }
             }
             Msg::Wifi(w) => {
@@ -700,6 +746,25 @@ impl App {
                     self.toast("A new code is shown. The old one no longer works.");
                 }
             });
+        }
+        if self.link().is_some() {
+            ui.add_space(2.0);
+            let w = ui.available_width();
+            if ui
+                .add_sized(
+                    [w, 30.0],
+                    egui::Button::new(Icon::BOLT.with("Faster transfers")).corner_radius(8),
+                )
+                .on_hover_text("Skip the router: the phone connects straight to this PC")
+                .clicked()
+            {
+                self.dialog = Dialog::Faster(None);
+                if self.demo {
+                    self.dialog = demo::faster(false);
+                } else {
+                    self.background(|| Some(Msg::Hotspot(crate::hotspot::read(), false)));
+                }
+            }
         }
         if matches!(self.fire, Some((Verdict::Blocked | Verdict::NoRule, _))) && self.link().is_some() {
             ui.add_space(6.0);

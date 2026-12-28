@@ -171,6 +171,18 @@ pub fn is_public(guid: &str) -> Option<bool> {
     }
 }
 
+/// How fast the link of this adapter is right now, in bits per second.
+pub fn speed(guid: &str) -> Option<u64> {
+    use windows::Win32::NetworkManagement::IpHelper::{ConvertInterfaceGuidToLuid, GetIfEntry2, MIB_IF_ROW2};
+    let id = crate::wifi::identity(guid)?;
+    let mut row = MIB_IF_ROW2::default();
+    // SAFETY: both only fill what they are given.
+    let ok =
+        unsafe { ConvertInterfaceGuidToLuid(&id, &mut row.InterfaceLuid).is_ok() && GetIfEntry2(&mut row).is_ok() };
+    (ok && row.TransmitLinkSpeed > 0 && row.TransmitLinkSpeed < u64::MAX)
+        .then(|| row.TransmitLinkSpeed.min(row.ReceiveLinkSpeed))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -220,7 +232,8 @@ mod tests {
         for n in list() {
             assert!(crate::server::is_local(&n.ip.into()) && !n.name.is_empty() && n.guid.starts_with('{'));
             let _ = is_public(&n.guid);
+            assert_ne!(speed(&n.guid), Some(0));
         }
-        assert_eq!(is_public("{none}"), None);
+        assert!(is_public("{none}").is_none() && speed("{none}").is_none());
     }
 }

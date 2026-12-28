@@ -40,6 +40,14 @@ pub fn wifi() -> Dialog {
     })))
 }
 
+pub fn faster(on: bool) -> Dialog {
+    Dialog::Faster(Some(Ok(crate::hotspot::Hotspot {
+        join: on.then(|| crate::wifi::with_password("Home PC", "only-a-demo")),
+        fast: on,
+        can_fast: true,
+    })))
+}
+
 pub fn fill(app: &mut App, view: &str) -> Option<TempDir> {
     let t = TempDir::new("demo");
     let at = |n: &str| t.0.join(n);
@@ -59,6 +67,8 @@ pub fn fill(app: &mut App, view: &str) -> Option<TempDir> {
     app.fire = Some((if fire { Verdict::NoRule } else { Verdict::Open }, false));
     app.dialog = match view {
         "help" => Dialog::Help,
+        "faster" => faster(false),
+        "hotspot" => faster(true),
         "settings" => Dialog::Settings,
         "wifi" => wifi(),
         "firewall" => Dialog::Firewall,

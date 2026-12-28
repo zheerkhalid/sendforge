@@ -41,6 +41,14 @@ fn escape(s: &str) -> String {
     o
 }
 
+/// The code of a network whose name and password are known.
+pub fn with_password(name: &str, key: &str) -> Wifi {
+    Wifi {
+        code: format!("WIFI:T:WPA;S:{};P:{};;", escape(name), escape(key)),
+        name: name.into(),
+    }
+}
+
 pub fn from_profile(xml: &str) -> Result<Wifi, String> {
     let ssid = value(xml, "SSID").unwrap_or_default();
     let name = value(&ssid, "name")
@@ -84,7 +92,7 @@ impl Drop for Handle {
 
 /// Windows' library ends the program on a text that is no identity, so it is
 /// looked at first.
-fn identity(s: &str) -> Option<GUID> {
+pub fn identity(s: &str) -> Option<GUID> {
     let s = s.trim_matches(['{', '}']);
     let right = s.len() == 36
         && s.bytes().enumerate().all(|(i, b)| match i {
@@ -161,6 +169,10 @@ mod tests {
         assert_eq!(
             from_profile(&xml("open", "", "")).unwrap().code,
             "WIFI:T:nopass;S:Caf&e\\; 5G;;"
+        );
+        assert_eq!(
+            with_password("Zana's; PC", "p:1").code,
+            "WIFI:T:WPA;S:Zana's\\; PC;P:p\\:1;;"
         );
         // Still locked, or a company network.
         assert!(from_profile(&xml("WPA2PSK", "true", "01AB")).is_err());

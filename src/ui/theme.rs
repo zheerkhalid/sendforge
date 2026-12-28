@@ -363,6 +363,7 @@ impl Icon {
     pub const CHEVRON_DOWN: Icon = Icon("\u{E70D}");
     pub const DOCUMENT: Icon = Icon("\u{E8A5}");
     pub const LINK: Icon = Icon("\u{E71B}");
+    pub const BOLT: Icon = Icon("\u{E945}");
     pub const GLOBE: Icon = Icon("\u{E774}");
     pub const COPY: Icon = Icon("\u{E8C8}");
     pub const PLAY: Icon = Icon("\u{E768}");

@@ -1,6 +1,6 @@
 [package]
 name = "sendforge"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "SendForge - send files between your phone and your PC over Wi-Fi: scan a QR code, no app and no account"
 authors = ["Zheer Khalid (https://zheer.dev)"]
@@ -38,6 +38,9 @@ crc32fast = "1"
 [dependencies.windows]
 version = "0.58"
 features = [
+    "Foundation",
+    "Networking_Connectivity",
+    "Networking_NetworkOperators",
     "Win32_Foundation",
     "Win32_Globalization",
     "Win32_Graphics_Gdi",

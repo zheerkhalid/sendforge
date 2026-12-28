@@ -1,7 +1,9 @@
 "use strict";
 // The page a phone opens. It has no address outside this PC in it.
 const $ = id => document.getElementById(id);
-const PART = 8 * 1024 * 1024;
+// Between two parts the way stands empty for a moment, so fast ones get long.
+// What arrived of a part that breaks off is kept all the same.
+const PART = 8 * 1024 * 1024, LONGEST = 64 * 1024 * 1024;
 let version = null, wake = null;
 
 function show(view) {
@@ -455,10 +457,11 @@ $("clear").onclick = () => {
 };
 
 function next() {
-  // Two at once: small photos go faster, and videos do not hold up all.
-  while (running < 2) {
+  // Two at once: videos do not hold up all. Of small files four: most of their
+  // time is asking and answering. A browser has six ways, and needs some itself.
+  for (;;) {
     const q = queue.find(q => q.state === "wait");
-    if (!q) return;
+    if (!q || running >= (q.file.size < PART ? 4 : 2)) return;
     q.state = "send";
     running++;
     send(q).finally(() => { running--; next(); });
@@ -512,9 +515,13 @@ async function send(q) {
     else if (r.status === 401) { fail(q, "This phone is no longer connected."); start(); return; }
     else return fail(q, r.data.text || "The PC did not take this file.");
   }
-  let at = 0;
+  let at = 0, part = PART;
   while (q.state !== "gone") {
-    const r = await put(q, at, Math.min(at + PART, q.file.size));
+    const began = Date.now();
+    const r = await put(q, at, Math.min(at + part, q.file.size));
+    // About six seconds each; after a break short ones again.
+    part = r.status === 200 ? Math.max(PART, Math.min(LONGEST, part * 2, part * 6000 / Math.max(1, Date.now() - began))) : PART;
+    part = Math.round(part);
     if (q.state === "gone") return;
     if (r.status === 200) {
       lost = 0;
